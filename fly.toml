@@ -1,0 +1,26 @@
+# Fly.io configuration for the Room.
+# Reference: https://fly.io/docs/reference/configuration/
+
+app = "room-os"          # app names are global on Fly; change this if it's taken
+primary_region = "ams"   # change to the region nearest you (the volume must match)
+
+[build]
+
+[env]
+  PORT = "8787"
+
+# The Room's memory. Without this, room.json is erased on every deploy.
+[mounts]
+  source = "room_data"
+  destination = "/app/data"
+
+[http_service]
+  internal_port = 8787
+  force_https = true
+  auto_stop_machines = "stop"   # sleeps when nobody is visiting
+  auto_start_machines = true    # wakes on the next request
+  min_machines_running = 0
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

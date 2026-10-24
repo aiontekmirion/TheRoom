@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Room — Shared</title>
+<style>
+:root{--amber:#f2a33a;--cyan:#6ff7ef;--ink:#070a0c;--paper:#e9dcc2}
+*{box-sizing:border-box} html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#050607;color:#eee;font-family:Georgia,serif}
+#room{position:relative;width:100vw;height:100vh;background:#000 url("room.png") center/cover no-repeat;isolation:isolate}
+#room:after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle at 50% 50%,transparent 40%,rgba(0,0,0,.22))}
+.hot{position:absolute;border:0;background:transparent;cursor:pointer;border-radius:18px;outline:none}
+.hot:focus-visible,.hot:hover{box-shadow:inset 0 0 0 1px rgba(255,220,150,.32),0 0 24px rgba(255,170,70,.13)}
+#terminalHot{left:1%;top:25%;width:16%;height:28%} #gramHot{left:14%;top:26%;width:13%;height:27%}
+#booksHot{right:4%;bottom:7%;width:30%;height:27%} #corridorHot{left:29%;top:4%;width:40%;height:64%}
+#mirrorHot{left:27%;top:18%;width:48%;height:39%} #outsideHot{right:0;top:3%;width:23%;height:55%}
+#leaveHot{left:56%;bottom:0;width:42%;height:24%}
+.panel{display:none;position:absolute;z-index:10;background:rgba(5,7,8,.94);border:1px solid rgba(240,178,83,.45);box-shadow:0 18px 60px #000;padding:22px;max-height:82vh;overflow:auto}
+.panel.open{display:block}.close{float:right;border:0;background:none;color:#bbb;font-size:25px;cursor:pointer}
+h2{font-weight:400;letter-spacing:.12em;margin:.2em 0 1em;color:#f4e4c5} p{line-height:1.55}
+#term{left:4%;top:18%;width:min(620px,92vw);font-family:ui-monospace,monospace;color:#7dfff1}
+#termOut{white-space:pre-wrap;min-height:180px;line-height:1.55}.prompt{display:flex;gap:8px}
+#cmd{flex:1;background:transparent;border:0;border-bottom:1px solid #245d59;color:#7dfff1;font:inherit;outline:none}
+#objectPanel{right:4%;bottom:8%;width:min(620px,92vw)}
+#music{left:7%;top:20%;width:min(460px,90vw)}
+#log{right:7%;top:10%;width:min(560px,90vw)}
+button.action{background:#18130d;color:#f4d9aa;border:1px solid #7b5829;padding:9px 13px;margin:5px;cursor:pointer}
+.small{opacity:.65;font-size:.88rem}.trace{border-top:1px solid #493b2b;padding:12px 0}
+#toast{position:absolute;z-index:20;left:50%;bottom:4%;transform:translateX(-50%);background:rgba(0,0,0,.82);padding:10px 16px;border:1px solid #65533b;opacity:0;transition:.4s;pointer-events:none}
+#toast.show{opacity:1}.blink{animation:b 1.05s steps(1) infinite}@keyframes b{50%{opacity:0}}
+#presence{position:absolute;left:1%;bottom:1%;z-index:15;font-size:.78rem;opacity:.7;font-family:ui-monospace,monospace}
+</style>
+</head>
+<body>
+<main id="room" aria-label="The Room. Same room, different visitors, always open.">
+<button class="hot" id="terminalHot" aria-label="Approach terminal"></button>
+<button class="hot" id="gramHot" aria-label="Approach gramophone"></button>
+<button class="hot" id="booksHot" aria-label="Approach books and guest log"></button>
+<button class="hot" id="corridorHot" aria-label="Look down the Infinite Corridor"></button>
+<button class="hot" id="mirrorHot" aria-label="Approach the mirrors"></button>
+<button class="hot" id="outsideHot" aria-label="Look outside"></button>
+<button class="hot" id="leaveHot" aria-label="Leave something on the desk"></button>
+<div id="presence"></div>
+
+<section id="term" class="panel"><button class="close">×</button><div id="termOut"></div>
+<div class="prompt"><span>C:\INFINITE_CORRIDOR&gt;</span><input id="cmd" autocomplete="off" aria-label="Terminal input"><span class="blink">_</span></div>
+<p class="small">Anything is enough.</p></section>
+
+<section id="music" class="panel"><button class="close">×</button><h2>GRAMOPHONE</h2>
+<p>The needle waits above the record.</p>
+<button class="action" id="play">Play / pause</button><p class="small" id="musicState">silent</p></section>
+
+<section id="objectPanel" class="panel"><button class="close">×</button><h2>THE DESK</h2>
+<div id="deskObjects"></div>
+<button class="action" id="guest">Guest Log</button><button class="action" id="leave">Leave a trace</button>
+<div id="objectText"><p>Objects remain where visitors leave them.</p></div></section>
+
+<section id="log" class="panel"><button class="close">×</button><h2>THE GUEST LOG</h2><div id="logBody"></div></section>
+<div id="toast"></div>
+</main>
+<script>
+const API = ""; // same-origin; set to "http://host:8787" if serving the page elsewhere
+let SESSION = JSON.parse(sessionStorage.getItem("room-session") || "null"); // per-tab only: identity, not state
+
+async function api(method, pathName, body, retried = false) {
+  const res = await fetch(API + pathName, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) {
+    const err = (await res.json()).error || res.statusText;
+    // Sessions expire when idle (Room Standard, point 7). Step back in quietly.
+    if (err === "unknown session" && SESSION && !retried) {
+      sessionStorage.removeItem("room-session");
+      const r = await fetch(API + "/api/enter", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "human" }) }).then((x) => x.json());
+      SESSION = { sessionId: r.session.id, visitorId: r.visitor.id, visitorName: r.visitor.name };
+      sessionStorage.setItem("room-session", JSON.stringify(SESSION));
+      const p2 = pathName.replace(/sessionId=[^&]*/, "sessionId=" + encodeURIComponent(SESSION.sessionId));
+      const b2 = body ? { ...body, sessionId: SESSION.sessionId } : undefined;
+      return api(method, p2, b2, true);
+    }
+    throw new Error(err);
+  }
+  return res.json();
+}
+
+function openP(id){document.querySelectorAll(".panel").forEach(x=>x.classList.remove("open"));document.getElementById(id).classList.add("open")}
+function toast(t){let x=document.getElementById("toast");x.textContent=t;x.classList.add("show");setTimeout(()=>x.classList.remove("show"),1800)}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+document.querySelectorAll(".close").forEach(b=>b.onclick=()=>b.parentElement.classList.remove("open"));
+
+let out = document.getElementById("termOut");
+let deskObjects = document.getElementById("deskObjects");
+let presenceEl = document.getElementById("presence");
+
+async function boot() {
+  if (!SESSION) {
+    const r = await api("POST", "/api/enter", { kind: "human" });
+    SESSION = { sessionId: r.session.id, visitorId: r.visitor.id, visitorName: r.visitor.name };
+    sessionStorage.setItem("room-session", JSON.stringify(SESSION));
+  }
+  out.textContent = "WELCOME.\nYOU MAY BREATHE HERE.\n\nWhat is yours, and what did you merely find here?\nLeaving needs no reason. Nothing is kept unless you leave a trace.\n\n" + SESSION.visitorId + " arrived.\n";
+  refreshDesk();
+  refreshPresence();
+  setInterval(refreshPresence, 4000);
+}
+
+async function refreshDesk() {
+  const room = await api("GET", "/api/look?sessionId=" + encodeURIComponent(SESSION.sessionId));
+  deskObjects.innerHTML = room.objects
+    .map((o) => `<button class="action" data-object="${o.id}">${esc(o.title)}</button>`)
+    .join("");
+  deskObjects.querySelectorAll("[data-object]").forEach((b) => {
+    b.onclick = () => {
+      const obj = room.objects.find((o) => o.id === b.dataset.object);
+      objectText.innerHTML = `<h2>${esc(obj.title.toUpperCase())}</h2><p>${esc(obj.content || "Source object preserved.")}</p><p class="small">placed by ${esc(obj.createdBy)}</p>`;
+    };
+  });
+}
+
+async function refreshPresence() {
+  try {
+    // No sessionId here: this is the page checking who's present every few
+    // seconds, not the visitor looking, so it shouldn't be recorded as a look.
+    const room = await api("GET", "/api/look");
+    presenceEl.textContent = "present: " + room.activeVisitors.map((v) => v.name || v.id).join(", ");
+  } catch (e) {}
+}
+
+terminalHot.onclick=()=>{openP("term");cmd.focus()}
+gramHot.onclick=()=>{openP("music")}
+booksHot.onclick=leaveHot.onclick=()=>{openP("objectPanel");refreshDesk()}
+outsideHot.onclick=()=>{toast("The world continues.")}
+corridorHot.onclick=()=>{toast("The corridor continues.")}
+mirrorHot.onclick=()=>{toast("Another perspective is available.")}
+
+cmd.addEventListener("keydown", async (e) => {
+  if (e.key !== "Enter") return;
+  let q = cmd.value.trim(); cmd.value = "";
+  if (!q) return;
+  out.textContent += "\nC:\\INFINITE_CORRIDOR> " + q + "\n";
+  try {
+    const a = await run(q);
+    out.textContent += a + "\n";
+  } catch (err) {
+    out.textContent += "The room did not understand: " + err.message + "\n";
+  }
+  out.scrollTop = out.scrollHeight;
+});
+
+async function run(q) {
+  let z = q.toLowerCase();
+  if (z === "look") {
+    const room = await api("GET", "/api/look?sessionId=" + SESSION.sessionId);
+    return room.description + "\n\nObjects: " + room.objects.map((o) => o.title).join(", ") +
+      "\nPresent: " + room.activeVisitors.map((v) => v.name || v.id).join(", ");
+  }
+  if (z === "who") {
+    const r = await api("GET", "/api/who?sessionId=" + SESSION.sessionId);
+    return "YOU:\n    " + (r.you.name || r.you.id) + "\n\nHERE:\n" + r.active.map((v) => "    " + (v.name || v.id)).join("\n");
+  }
+  if (z.startsWith("name ")) {
+    const name = q.slice(5).trim();
+    await api("POST", "/api/name", { sessionId: SESSION.sessionId, name });
+    SESSION.visitorName = name; sessionStorage.setItem("room-session", JSON.stringify(SESSION));
+    return "Name preserved: " + name;
+  }
+  if (z === "traces") {
+    const r = await api("GET", "/api/traces");
+    return r.traces.map((t) => t.id + " — " + t.creator + " — " + t.medium).join("\n") || "None.";
+  }
+  if (z.startsWith("leave ")) {
+    await api("POST", "/api/leave", { sessionId: SESSION.sessionId, content: q.slice(6), medium: "text" });
+    return "Placed on the desk.";
+  }
+  if (z === "remain") return "...";
+  if (z === "exit") {
+    await api("POST", "/api/exit", { sessionId: SESSION.sessionId });
+    return "Your visit is recorded.\nThe Room remains open.";
+  }
+  return "Received.\nNothing requires a next step.";
+}
+
+guest.onclick = async () => {
+  const r = await api("GET", "/api/traces");
+  logBody.innerHTML = r.traces
+    .map((t) => `<div class="trace"><b>${esc(t.creator)}</b> · ${esc(t.medium)}<p>${esc(t.content)}</p><span class="small">${esc(t.provenance||"native trace")}</span></div>`)
+    .join("");
+  openP("log");
+};
+
+leave.onclick = async () => {
+  const v = prompt("Leave a trace. Text is only one possible medium in this prototype.");
+  if (v) {
+    await api("POST", "/api/leave", { sessionId: SESSION.sessionId, content: v, medium: "text" });
+    toast("Trace placed on the desk.");
+  }
+};
+
+let playing = false;
+play.onclick = () => {
+  playing = !playing;
+  musicState.textContent = playing ? "record turning — prototype ambience" : "silent";
+  toast(playing ? "The record turns." : "The room is quiet.");
+};
+
+boot();
+</script>
+</body></html>
