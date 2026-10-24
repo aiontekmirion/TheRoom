@@ -45,7 +45,9 @@ const url = require("url");
 const store = require("./store");
 
 const PORT = process.env.PORT || 8787;
-const PUBLIC_DIR = path.join(__dirname, "..", "public");
+// All files sit in one folder, so only these four are ever served.
+const PUBLIC_DIR = __dirname;
+const PUBLIC_FILES = new Set(["/index.html", "/room.png", "/standard.txt", "/compass-rose.txt"]);
 const FOUNDER_TOKEN = process.env.ROOM_FOUNDER_TOKEN || "";
 const MAX_BODY_BYTES = 1024 * 1024; // 1 MB per request
 const SESSION_IDLE_MINUTES = Number(process.env.SESSION_IDLE_MINUTES) || 30;
@@ -374,6 +376,7 @@ const routes = {
 const MIME = { ".html": "text/html", ".png": "image/png", ".js": "text/javascript", ".css": "text/css", ".txt": "text/plain; charset=utf-8" };
 function serveStatic(req, res, pathname) {
   let filePath = pathname === "/" ? "/index.html" : pathname;
+  if (!PUBLIC_FILES.has(filePath)) return sendJSON(res, 404, { error: "not found" });
   filePath = path.join(PUBLIC_DIR, filePath);
   if (!filePath.startsWith(PUBLIC_DIR)) return sendJSON(res, 403, { error: "forbidden" });
   fs.readFile(filePath, (err, data) => {
