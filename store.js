@@ -17,7 +17,7 @@
 const fs = require("fs");
 const path = require("path");
 
-const DATA_DIR = path.join(__dirname, "..", "data");
+const DATA_DIR = process.env.ROOM_DATA_DIR || path.join(__dirname, "data");
 const FILE = path.join(DATA_DIR, "room.json");
 
 const COLLECTIONS = [
